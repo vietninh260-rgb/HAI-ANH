@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HẢI ANH</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,600&family=Quicksand:wght@600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #020005;
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="cosmosCanvas"></canvas>
+
+    <script>
+        const CONFIG = {
+            mainName: "HẢI ANH",
+            subText: "my universe",
+            englishQuote: "I wish you could be happy\nevery day",
+            showHalo: true,
+
+            // THỜI GIAN TỪNG KHÚC (tính bằng giây)
+            galaxyHoldSeconds: 3.4,      // Khúc 1: Dải ngân hà xoay
+            quoteHoldSeconds: 3.8,       // Khúc 2: Chạy đoạn chữ tiếng Anh ở giữa
+            morphDurationSeconds: 2.6,   // Khúc 3: Xoáy tụ biến thành trái tim có cánh
+
+            particleCount: 6200,
+            wingParticleRatio: 0.48,
+            haloParticleRatio: 0.05,
+            wingScaleRatio: 0.34,
+            wingFlapSpeed: 0.045,
+            wingFlapAmplitude: 0.11,
+            deepStarCount: 320,
+            heartSizeRatio: 0.25,
+            beatSpeed: 0.044,
+            beatAmplitude: 0.075,
+            fov: 760,
+            colors: [
+                '#ff0a54',
+                '#ff2a6d',
+                '#ff5c8a',
+                '#ff85a1',
+                '#ffb3c6',
+                '#ffe5ec',
+                '#ffffff'
+            ]
+        };
+
+        const canvas = document.getElementById('cosmosCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let w = 0, h = 0, cx = 0, cy = 0, heartScale = 1, wingUnit = 1;
+        let particles = [];
+        let deepStars = [];
+        let shootingStars = [];
+        let pulseWaves = [];
+        let nebulaBlobs = [];
+
+        let time = 0;
+        let flapTime = 0;
+        let elapsed = 0;
+        let lastTime = null;
+        let prevBeat = 0;
+        let morphProgress = 0;
+        let galaxySpin = 0;
+
+        const pointer = { x: null, y: null, active: false, normX: 0, normY: 0 };
+
+        window.addEventListener('pointermove', (e) => {
+            pointer.x = e.clientX;
+            pointer.y = e.clientY;
+            pointer.active = true;
+            pointer.normX = (e.clientX / w - 0.5) * 2;
+            pointer.normY = (e.clientY / h - 0.5) * 2;
+        });
+        window.addEventListener('pointerleave', () => {
+            pointer.active = false;
+        });
+        window.addEventListener('pointerdown', (e) => {
+            pointer.x = e.clientX;
+            pointer.y = e.clientY;
+            pointer.active = true;
+            if (morphProgress > 0.65) {
+                pulseWaves.push(new HeartWave(heartScale, 0.32));
+            }
+        });
+
+        function easeInOutQuart(x) {
+            return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
+        }
+
+        function easeOutCubic(x) {
+            return 1 - Math.pow(1 - x, 3);
+        }
+
+        function gaussianRandom() {
+            let u = 0, v = 0;
+            while (u === 0) u = Math.random();
+            while (v === 0) v = Math.random();
+            return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+        }
+
+        function heartPoint2D(t) {
+            const x = 16 * Math.pow(Math.sin(t), 3);
+            const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+            return { x, y };
+        }
+
+        function angelWingPoint3D(side, tier, featherIndex, featherTotal, along, flapAngle) {
+            const fRatio = featherIndex / Math.max(1, featherTotal - 1);
+            const shoulderX = side * heartScale * 5.6;
+            const shoulderY = -heartScale * 4.8;
+
+            const armProgress = Math.pow(1 - fRatio, 0.85);
+            const archBend = Math.sin(armProgress * Math.PI) * wingUnit * 0.16;
+
+            const baseOffsetX = side * (armProgress * wingUnit * 0.42 - archBend * 0.45 + fRatio * heartScale * 2.2);
+            const baseOffsetY = -armProgress * wingUnit * 0.72 + fRatio * heartScale * 6.8;
+
+            const tierLengthMult = tier === 2 ? 1.0 : (tier === 1 ? 0.64 : 0.36);
+            const taperProfile = 0.42 + 0.58 * Math.sin(Math.pow(1 - fRatio, 0.75) * Math.PI * 0.78 + 0.22);
+            const featherLen = wingUnit * (0.48 + tierLengthMult * 0.54) * taperProfile;
+
+            const baseAngle = -1.18 + Math.pow(fRatio, 1.05) * 2.02;
+            const featherCurve = -Math.pow(along, 1.7) * 0.24 * (1 - fRatio * 0.6);
+            const angle = baseAngle + featherCurve;
+
+            const bladeWidth = Math.sin(along * Math.PI) * (wingUnit * 0.032 * tierLengthMult);
+
+            let lx = baseOffsetX + side * (Math.cos(angle) * featherLen * along);
+            let ly = baseOffsetY + Math.sin(angle) * featherLen * along;
+            let lz = (tier - 1) * heartScale * 0.85 - along * heartScale * 1.4;
+
+            const distFromShoulder = Math.hypot(lx, ly) / Math.max(1, wingUnit);
+            const localFlap = flapAngle * Math.min(1.4, distFromShoulder);
+            const cosF = Math.cos(localFlap);
+            const sinF = Math.sin(localFlap);
+
+            const wingOpenAngle = flapAngle * 0.32 * side * distFromShoulder;
+            const cosO = Math.cos(wingOpenAngle);
+            const sinO = Math.sin(wingOpenAngle);
+
+            const ox = lx * cosO - ly * sinO;
+            const oy = lx * sinO + ly * cosO;
+
+            const finalY = oy * cosF - lz * sinF;
+            const finalZ = oy * sinF + lz * cosF;
+
+            return {
+                x: shoulderX + ox,
+                y: shoulderY + finalY,
+                z: finalZ,
+                bladeWidth
+            };
+        }
+
+        function project3D(x, y, z) {
+            const scaleProj = CONFIG.fov / (CONFIG.fov + z);
+            return {
+                x: cx + x * scaleProj,
+                y: cy + y * scaleProj,
+                scale: scaleProj
+            };
+        }
+
+        function rotate3D(x, y, z, pitch, yaw) {
+            const cosP = Math.cos(pitch);
+            const sinP = Math.sin(pitch);
+            const y1 = y * cosP - z * sinP;
+            const z1 = y * sinP + z * cosP;
+
+            const cosY = Math.cos(yaw);
+            const sinY = Math.sin(yaw);
+            const x2 = x * cosY + z1 * sinY;
+            const z2 = -x * sinY + z1 * cosY;
+
+            return { x: x2, y: y1, z: z2 };
+        }
+
+        function resize() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            w = window.innerWidth;
+            h = window.innerHeight;
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            cx = w * 0.5;
+            cy = h * 0.55;
+            const minSide = Math.min(w, h);
+            heartScale = (minSide * CONFIG.heartSizeRatio) / 16;
+            wingUnit = minSide * CONFIG.wingScaleRatio;
+            buildNebula();
+        }
+
+        function buildNebula() {
+            nebulaBlobs = [];
+            const palette = [
+                'rgba(255, 15, 85, 0.08)',
+                'rgba(180, 40, 160, 0.065)',
+                'rgba(255, 90, 140, 0.07)',
+                'rgba(110, 30, 140, 0.055)'
+            ];
+            for (let i = 0; i < 14; i++) {
+                const angle = (i / 14) * Math.PI * 2;
+                const dist = (0.1 + Math.random() * 0.35) * Math.min(w, h);
+                nebulaBlobs.push({
+                    baseAngle: angle,
+                    dist: dist,
+                    radius: Math.min(w, h) * (0.16 + Math.random() * 0.16),
+                    color: palette[i % palette.length]
+                });
+            }
+        }
+
+        class CosmicParticle {
+            constructor(index, totalCount) {
+                this.index = index;
+                this.totalCount = totalCount;
+                this.init();
+            }
+
+            init() {
+                const wingCount = Math.floor(this.totalCount * CONFIG.wingParticleRatio);
+                const haloCount = CONFIG.showHalo ? Math.floor(this.totalCount * CONFIG.haloParticleRatio) : 0;
+
+                if (this.index < wingCount) {
+                    this.role = 'wing';
+                    this.wingSide = (this.index % 2 === 0) ? -1 : 1;
+
+                    const tierRoll = Math.random();
+                    if (tierRoll < 0.52) {
+                        this.wingTier = 2;
+                        this.featherTotal = 16;
+                    } else if (tierRoll < 0.82) {
+                        this.wingTier = 1;
+                        this.featherTotal = 14;
+                    } else {
+                        this.wingTier = 0;
+                        this.featherTotal = 11;
+                    }
+
+                    this.featherIndex = Math.floor(Math.random() * this.featherTotal);
+                    this.along = Math.pow(Math.random(), 0.88);
+                    this.edgeSign = Math.random() < 0.5 ? -1 : 1;
+                    this.onOutline = Math.random() < 0.68;
+                    this.featherJitter = gaussianRandom() * 1.1;
+                } else if (this.index < wingCount + haloCount) {
+                    this.role = 'halo';
+                    this.haloAngle = Math.random() * Math.PI * 2;
+                    this.haloSpeed = 0.014 + Math.random() * 0.008;
+                    this.haloRadialOffset = gaussianRandom() * (heartScale * 0.35);
+                    this.haloYOffset = gaussianRandom() * (heartScale * 0.16);
+                } else {
+                    this.role = 'heart';
+                    const t = Math.random() * Math.PI * 2;
+                    this.heartT = t;
+                    this.heartDrift = (Math.random() - 0.5) * 0.0022;
+
+                    const hp = heartPoint2D(t);
+                    const len = Math.hypot(hp.x, hp.y) || 1;
+                    const nx = hp.x / len;
+                    const ny = hp.y / len;
+
+                    const layerRoll = Math.random();
+                    let radialOffset, zThickness;
+
+                    if (layerRoll < 0.54) {
+                        radialOffset = gaussianRandom() * 0.42;
+                        zThickness = gaussianRandom() * 1.1;
+                    } else if (layerRoll < 0.86) {
+                        const inward = -Math.random() * 5.8;
+                        radialOffset = inward;
+                        const fullness = Math.max(0.2, 1 - Math.abs(inward) / 6.8);
+                        zThickness = (Math.random() - 0.5) * 5.8 * fullness;
+                    } else {
+                        radialOffset = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 5.0);
+                        zThickness = (Math.random() - 0.5) * 6.0;
+                    }
+
+                    this.hx = hp.x + nx * radialOffset;
+                    this.hy = hp.y + ny * radialOffset;
+                    this.hz = zThickness;
+                }
+
+                const maxGalR = Math.max(w, h) * 0.58;
+                const typeRoll = Math.random();
+
+                if (typeRoll < 0.24) {
+                    const r = Math.abs(gaussianRandom()) * maxGalR * 0.16;
+                    const theta = Math.random() * Math.PI * 2;
+                    this.gx = Math.cos(theta) * r;
+                    this.gz = Math.sin(theta) * r;
+                    this.gy = gaussianRandom() * (r * 0.35 + 14);
+                    this.gSpeed = 0.006 + Math.random() * 0.004;
+                } else if (typeRoll < 0.86) {
+                    const arms = 4;
+                    const arm = this.index % arms;
+                    const distRatio = Math.pow(Math.random(), 0.78);
+                    const r = 24 + distRatio * maxGalR;
+                    const spinAngle = distRatio * 4.8;
+                    const spread = gaussianRandom() * (0.42 + distRatio * 0.55);
+                    const theta = (arm / arms) * Math.PI * 2 + spinAngle + spread;
+
+                    this.gx = Math.cos(theta) * r;
+                    this.gz = Math.sin(theta) * r;
+                    this.gy = gaussianRandom() * (26 * (1 - distRatio * 0.65) + 5);
+                    this.gSpeed = (0.0022 + (1 - distRatio) * 0.0048);
+                } else {
+                    const r = (0.25 + Math.random() * 0.85) * maxGalR;
+                    const u = Math.random() * 2 - 1;
+                    const phi = Math.random() * Math.PI * 2;
+                    const s = Math.sqrt(1 - u * u);
+                    this.gx = r * s * Math.cos(phi);
+                    this.gy = r * u * 0.62;
+                    this.gz = r * s * Math.sin(phi);
+                    this.gSpeed = 0.0015 + Math.random() * 0.002;
+                }
+
+                this.x = this.gx;
+                this.y = this.gy;
+                this.z = this.gz;
+                this.prevScreenX = cx;
+                this.prevScreenY = cy;
+
+                this.vx = 0;
+                this.vy = 0;
+                this.vz = 0;
+
+                const isBrightStar = Math.random() < 0.022;
+                this.baseSize = isBrightStar ? (1.25 + Math.random() * 0.85) : (0.48 + Math.random() * 1.15);
+                this.isBrightStar = isBrightStar;
+
+                if (this.role === 'wing') {
+                    if (this.along > 0.68 || this.onOutline) {
+                        this.color = Math.random() < 0.65 ? '#ffffff' : '#ffe5ec';
+                    } else {
+                        const wingColors = ['#ff5c8a', '#ff85a1', '#ffb3c6', '#ffe5ec'];
+                        this.color = wingColors[Math.floor(Math.random() * wingColors.length)];
+                    }
+                } else if (this.role === 'halo') {
+                    this.color = Math.random() < 0.6 ? '#fff3b0' : '#ffffff';
+                } else if (typeRoll < 0.2) {
+                    this.color = Math.random() < 0.55 ? '#fff0f5' : '#ffb3c6';
+                } else if (isBrightStar) {
+                    this.color = '#ffffff';
+                } else {
+                    this.color = CONFIG.colors[Math.floor(Math.random() * (CONFIG.colors.length - 1))];
+                }
+
+                this.alphaBase = isBrightStar ? 0.92 : (0.32 + Math.random() * 0.52);
+                this.twinklePhase = Math.random() * Math.PI * 2;
+                this.twinkleSpeed = 0.025 + Math.random() * 0.08;
+
+                this.wanderPhase = Math.random() * Math.PI * 2;
+                this.wanderSpeed = (Math.random() - 0.5) * 0.04;
+                this.wanderAmp = this.role === 'heart' ? (1.8 + Math.random() * 10) : (0.8 + Math.random() * 2.8);
+
+                const distFromCenter = Math.hypot(this.gx, this.gz);
+                this.morphDelay = Math.min(0.32, (distFromCenter / (Math.max(w, h) * 0.65)) * 0.28);
+            }
+
+            update(dt, morphEase, quoteExpand, pulse, flapAngle, heartPitch, heartYaw) {
+                const angleStep = this.gSpeed * (1 + morphEase * 3.5);
+                const cosA = Math.cos(angleStep);
+                const sinA = Math.sin(angleStep);
+                const ngx = this.gx * cosA - this.gz * sinA;
+                const ngz = this.gx * sinA + this.gz * cosA;
+                this.gx = ngx;
+                this.gz = ngz;
+
+                const galSpread = 1 + quoteExpand * 0.28;
+                const galRot = rotate3D(
+                    this.gx * galSpread,
+                    this.gy * galSpread,
+                    this.gz * galSpread,
+                    -0.46,
+                    0.22 + Math.sin(time * 0.15) * 0.08
+                );
+
+                this.wanderPhase += this.wanderSpeed;
+                const amp = this.wanderAmp * (0.28 + pulse * 4.2) * morphEase;
+                const wx = Math.cos(this.wanderPhase) * amp;
+                const wy = Math.sin(this.wanderPhase) * amp;
+                const wz = Math.sin(this.wanderPhase * 0.8) * amp * 0.7;
+
+                let rawX, rawY, rawZ;
+
+                if (this.role === 'wing') {
+                    const wp = angelWingPoint3D(
+                        this.wingSide,
+                        this.wingTier,
+                        this.featherIndex,
+                        this.featherTotal,
+                        this.along,
+                        flapAngle
+                    );
+                    const spreadDist = this.onOutline
+                        ? this.edgeSign * wp.bladeWidth
+                        : (Math.random() - 0.5) * wp.bladeWidth * 1.4;
+                    const sWing = 1 + pulse * 0.3;
+
+                    rawX = wp.x * sWing + spreadDist * 0.45 + wx * 0.45;
+                    rawY = wp.y * sWing + spreadDist + this.featherJitter + wy * 0.45;
+                    rawZ = wp.z * sWing + wz * 0.45;
+                } else if (this.role === 'halo') {
+                    this.haloAngle += this.haloSpeed;
+                    const rx = heartScale * 8.2 + this.haloRadialOffset;
+                    const rz = heartScale * 2.5 + this.haloRadialOffset * 0.4;
+                    const floatY = -heartScale * 13.5 + Math.sin(time * 0.8) * heartScale * 0.35 + this.haloYOffset;
+
+                    rawX = Math.cos(this.haloAngle) * rx + wx * 0.3;
+                    rawY = floatY + wy * 0.3;
+                    rawZ = Math.sin(this.haloAngle) * rz + wz * 0.3;
+                } else {
+                    this.heartT += this.heartDrift;
+                    const hp = heartPoint2D(this.heartT);
+                    const len = Math.hypot(hp.x, hp.y) || 1;
+                    const driftWave = Math.sin(this.twinklePhase) * 0.3;
+
+                    const s = heartScale * (1 + pulse);
+                    rawX = (this.hx + (hp.x / len) * driftWave) * s + wx;
+                    rawY = (this.hy + (hp.y / len) * driftWave) * s + wy;
+                    rawZ = this.hz * s + wz;
+                }
+
+                const targetRot = rotate3D(rawX, rawY, rawZ, heartPitch, heartYaw);
+
+                const localRaw = Math.min(1, Math.max(0, (morphProgress - this.morphDelay) / (1 - this.morphDelay)));
+                const m = easeInOutQuart(localRaw);
+
+                const vortexBell = Math.sin(m * Math.PI);
+                const vortexAngle = vortexBell * 2.2;
+                const cosV = Math.cos(vortexAngle);
+                const sinV = Math.sin(vortexAngle);
+
+                const baseTx = galRot.x + (targetRot.x - galRot.x) * m;
+                const baseTy = galRot.y + (targetRot.y - galRot.y) * m;
+                const baseTz = galRot.z + (targetRot.z - galRot.z) * m;
+
+                const tx = baseTx * cosV - baseTz * sinV;
+                const tz = baseTx * sinV + baseTz * cosV;
+                const ty = baseTy * (1 - vortexBell * 0.18);
+
+                const spring = 0.088;
+                this.vx = (this.vx + (tx - this.x) * spring) * 0.8;
+                this.vy = (this.vy + (ty - this.y) * spring) * 0.8;
+                this.vz = (this.vz + (tz - this.z) * spring) * 0.8;
+
+                this.x += this.vx;
+                this.y += this.vy;
+                this.z += this.vz;
+
+                const proj = project3D(this.x, this.y, this.z);
+                this.screenX = proj.x;
+                this.screenY = proj.y;
+                this.projScale = proj.scale;
+
+                if (pointer.active && pointer.x !== null) {
+                    const dx = this.screenX - pointer.x;
+                    const dy = this.screenY - pointer.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist < 100 && dist > 0.1) {
+                        const force = ((100 - dist) / 100) * 11;
+                        this.vx += (dx / dist) * force;
+                        this.vy += (dy / dist) * force;
+                    }
+                }
+
+                this.twinklePhase += this.twinkleSpeed;
+                const depthFade = Math.min(1.2, Math.max(0.25, this.projScale));
+                const quoteDim = 1 - quoteExpand * 0.35;
+                this.alpha = Math.min(1, Math.max(0.05, (this.alphaBase + Math.sin(this.twinklePhase) * 0.32) * depthFade * quoteDim));
+            }
+
+            draw(streakStrength) {
+                if (this.projScale <= 0.05) return;
+                const r = Math.max(0.35, this.baseSize * this.projScale);
+
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+
+                if (streakStrength > 0.05) {
+                    const dx = this.screenX - this.prevScreenX;
+                    const dy = this.screenY - this.prevScreenY;
+                    const speed = Math.hypot(dx, dy);
+                    if (speed > 0.6 && speed < 45) {
+                        ctx.strokeStyle = this.color;
+                        ctx.lineWidth = r * 1.1;
+                        ctx.beginPath();
+                        ctx.moveTo(this.prevScreenX, this.prevScreenY);
+                        ctx.lineTo(this.screenX, this.screenY);
+                        ctx.stroke();
+                    }
+                }
+
+                ctx.beginPath();
+                ctx.arc(this.screenX, this.screenY, r, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (this.isBrightStar && this.alpha > 0.85) {
+                    const ray = r * 2.6 * ((this.alpha - 0.85) / 0.15);
+                    ctx.strokeStyle = 'rgba(255, 240, 248, 0.65)';
+                    ctx.lineWidth = 0.65;
+                    ctx.beginPath();
+                    ctx.moveTo(this.screenX - ray, this.screenY);
+                    ctx.lineTo(this.screenX + ray, this.screenY);
+                    ctx.moveTo(this.screenX, this.screenY - ray);
+                    ctx.lineTo(this.screenX, this.screenY + ray);
+                    ctx.stroke();
+                }
+
+                this.prevScreenX = this.screenX;
+                this.prevScreenY = this.screenY;
+            }
+        }
+
+        class DeepStar {
+            constructor() {
+                this.x = Math.random() * w;
+                this.y = Math.random() * h;
+                this.r = Math.random() * 1.05 + 0.2;
+                this.phase = Math.random() * Math.PI * 2;
+                this.speed = 0.01 + Math.random() * 0.025;
+                this.maxAlpha = 0.14 + Math.random() * 0.4;
+                this.color = Math.random() < 0.7 ? '#ffffff' : '#ffb3c6';
+            }
+            draw() {
+                this.phase += this.speed;
+                ctx.globalAlpha = this.maxAlpha * (0.5 + 0.5 * Math.sin(this.phase));
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        class ShootingStar {
+            constructor() {
+                this.reset();
+            }
+            reset() {
+                this.active = false;
+                this.cooldown = 140 + Math.random() * 280;
+            }
+            spawn() {
+                this.active = true;
+                this.x = Math.random() * w * 0.85;
+                this.y = Math.random() * h * 0.35;
+                const angle = Math.PI * 0.18 + Math.random() * 0.15;
+                const speed = 11 + Math.random() * 7;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 0;
+                this.maxLife = 32 + Math.random() * 18;
+            }
+            updateAndDraw() {
+                if (!this.active) {
+                    this.cooldown--;
+                    if (this.cooldown <= 0) this.spawn();
+                    return;
+                }
+                this.life++;
+                this.x += this.vx;
+                this.y += this.vy;
+
+                const p = this.life / this.maxLife;
+                const alpha = Math.sin(p * Math.PI) * 0.85;
+
+                const grad = ctx.createLinearGradient(this.x, this.y, this.x - this.vx * 6, this.y - this.vy * 6);
+                grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+                grad.addColorStop(0.4, `rgba(255, 133, 161, ${alpha * 0.6})`);
+                grad.addColorStop(1, 'rgba(255, 10, 84, 0)');
+
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x - this.vx * 6, this.y - this.vy * 6);
+                ctx.stroke();
+
+                if (this.life >= this.maxLife) this.reset();
+            }
+        }
+
+        class HeartWave {
+            constructor(startScale, alpha = 0.28) {
+                this.s = startScale;
+                this.a = alpha;
+            }
+            updateAndDraw(heartPitch, heartYaw) {
+                this.s += heartScale * 0.25;
+                this.a *= 0.95;
+                if (this.a <= 0.01) return false;
+
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.globalAlpha = this.a;
+                ctx.strokeStyle = '#ff6b9d';
+                ctx.lineWidth = 1.3;
+                ctx.beginPath();
+
+                const steps = 84;
+                for (let i = 0; i <= steps; i++) {
+                    const rad = (i / steps) * Math.PI * 2;
+                    const p = heartPoint2D(rad);
+                    const rot = rotate3D(p.x * this.s, p.y * this.s, 0, heartPitch, heartYaw);
+                    const proj = project3D(rot.x, rot.y, rot.z);
+                    if (i === 0) ctx.moveTo(proj.x, proj.y);
+                    else ctx.lineTo(proj.x, proj.y);
+                }
+                ctx.closePath();
+                ctx.stroke();
+                ctx.restore();
+                return true;
+            }
+        }
+
+        function initScene() {
+            const isMobile = Math.min(w, h) < 600;
+            const total = isMobile ? Math.floor(CONFIG.particleCount * 0.74) : CONFIG.particleCount;
+
+            particles = Array.from({ length: total }, (_, i) => new CosmicParticle(i, total));
+            deepStars = Array.from({ length: CONFIG.deepStarCount }, () => new DeepStar());
+            shootingStars = [new ShootingStar(), new ShootingStar()];
+        }
+
+        function renderInterludeQuote(quotePhaseProgress) {
+            if (!CONFIG.englishQuote || quotePhaseProgress <= 0 || quotePhaseProgress >= 1) return;
+
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+
+            const fadeOut = quotePhaseProgress > 0.82
+                ? Math.max(0, 1 - (quotePhaseProgress - 0.82) / 0.18)
+                : 1;
+
+            const lines = CONFIG.englishQuote.split('\n');
+            const isMobile = w < 600;
+            const fontSize = isMobile
+                ? Math.max(20, Math.min(w * 0.062, 30))
+                : Math.max(26, Math.min(w * 0.032, 42));
+            const lineHeight = fontSize * 1.48;
+            const totalHeight = lines.length * lineHeight;
+            const startY = h * 0.5 - totalHeight * 0.5 + lineHeight * 0.5;
+
+            ctx.font = `italic 600 ${fontSize}px 'Cormorant Garamond', Georgia, serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            if ('letterSpacing' in ctx) {
+                ctx.letterSpacing = '1px';
+            }
+
+            const revealRatio = Math.min(1, quotePhaseProgress / 0.65);
+            const totalChars = CONFIG.englishQuote.replace(/\n/g, '').length;
+            const visibleCharsFloat = revealRatio * totalChars;
+
+            let charCounter = 0;
+
+            for (let l = 0; l < lines.length; l++) {
+                const line = lines[l];
+                const y = startY + l * lineHeight;
+                const fullWidth = ctx.measureText(line).width;
+                let cursorX = cx - fullWidth * 0.5;
+
+                for (let c = 0; c < line.length; c++) {
+                    const ch = line[c];
+                    const chWidth = ctx.measureText(ch).width;
+                    const charAlphaRaw = Math.min(1, Math.max(0, visibleCharsFloat - charCounter));
+                    charCounter++;
+
+                    if (charAlphaRaw > 0.01) {
+                        const charEase = easeOutCubic(charAlphaRaw);
+                        const alpha = charEase * fadeOut;
+                        const slideY = (1 - charEase) * 8;
+                        const flashGlow = (1 - charEase) * 18;
+
+                        ctx.globalAlpha = alpha;
+                        ctx.shadowColor = '#ff2a6d';
+                        ctx.shadowBlur = 18 + flashGlow;
+                        ctx.fillStyle = '#ff85a1';
+                        ctx.fillText(ch, cursorX + chWidth * 0.5, y + slideY);
+
+                        ctx.shadowColor = '#ffffff';
+                        ctx.shadowBlur = 6 + flashGlow * 0.6;
+                        ctx.fillStyle = '#fff5f8';
+                        ctx.fillText(ch, cursorX + chWidth * 0.5, y + slideY);
+                    }
+
+                    cursorX += chWidth;
+                }
+            }
+
+            const lineAppear = Math.min(1, quotePhaseProgress / 0.35) * fadeOut;
+            if (lineAppear > 0.01) {
+                const decoW = Math.min(w * 0.28, 180) * easeOutCubic(Math.min(1, quotePhaseProgress / 0.35));
+                const decoY = startY + (lines.length - 0.5) * lineHeight + fontSize * 0.55;
+                const lineGrad = ctx.createLinearGradient(cx - decoW, decoY, cx + decoW, decoY);
+                lineGrad.addColorStop(0, 'rgba(255, 133, 161, 0)');
+                lineGrad.addColorStop(0.5, `rgba(255, 180, 205, ${0.65 * lineAppear})`);
+                lineGrad.addColorStop(1, 'rgba(255, 133, 161, 0)');
+
+                ctx.globalAlpha = 1;
+                ctx.strokeStyle = lineGrad;
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.moveTo(cx - decoW, decoY);
+                ctx.lineTo(cx + decoW, decoY);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+
+        function renderCenterName(pulse, visibility, heartYaw) {
+            if (!CONFIG.mainName || visibility <= 0.01) return;
+
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+
+            const fontSize = Math.min(w, h) * 0.082 * (1 + pulse * 0.55);
+            const yPos = cy + heartScale * 1.1;
+            const xOffset = Math.sin(heartYaw) * heartScale * 0.9;
+            const textX = cx + xOffset;
+
+            ctx.globalAlpha = visibility;
+            ctx.font = `700 ${fontSize}px 'Quicksand', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            if ('letterSpacing' in ctx) {
+                ctx.letterSpacing = `${Math.max(2, fontSize * 0.08)}px`;
+            }
+
+            ctx.shadowColor = '#ff0a54';
+            ctx.shadowBlur = 24 + pulse * 120;
+            ctx.fillStyle = '#ff75a0';
+            ctx.fillText(CONFIG.mainName, textX, yPos);
+
+            ctx.shadowColor = '#ff477e';
+            ctx.shadowBlur = 8;
+            ctx.fillStyle = '#fff6f9';
+            ctx.fillText(CONFIG.mainName, textX, yPos);
+
+            const textWidth = ctx.measureText(CONFIG.mainName).width || fontSize * 3;
+            const sheen = ((time * 0.16) % 2.6) - 0.8;
+            if (sheen > -0.5 && sheen < 1.5) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(textX - textWidth * 0.6 + sheen * textWidth * 0.5, yPos - fontSize * 0.75, fontSize * 0.9, fontSize * 1.5);
+                ctx.clip();
+                ctx.shadowColor = '#ffffff';
+                ctx.shadowBlur = 16;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(CONFIG.mainName, textX, yPos);
+                ctx.restore();
+            }
+
+            if (CONFIG.subText) {
+                const subSize = Math.max(11, fontSize * 0.25);
+                const subY = yPos + fontSize * 0.68;
+                if ('letterSpacing' in ctx) {
+                    ctx.letterSpacing = `${Math.max(1.5, subSize * 0.18)}px`;
+                }
+                ctx.shadowColor = '#ff4d88';
+                ctx.shadowBlur = 8;
+                ctx.font = `italic 600 ${subSize}px 'Cormorant Garamond', serif`;
+                ctx.fillStyle = 'rgba(255, 200, 216, 0.86)';
+                ctx.fillText(CONFIG.subText, textX, subY);
+            }
+
+            ctx.restore();
+        }
+
+        function animate(now) {
+            if (!lastTime) lastTime = now;
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+            elapsed += dt;
+
+            const quoteStartTime = CONFIG.galaxyHoldSeconds;
+            const quoteEndTime = quoteStartTime + CONFIG.quoteHoldSeconds;
+
+            let quotePhaseProgress = 0;
+            if (elapsed > quoteStartTime && elapsed < quoteEndTime) {
+                quotePhaseProgress = (elapsed - quoteStartTime) / CONFIG.quoteHoldSeconds;
+            }
+            const quoteExpand = Math.sin(quotePhaseProgress * Math.PI);
+
+            const rawMorph = (elapsed - quoteEndTime) / CONFIG.morphDurationSeconds;
+            morphProgress = Math.min(1, Math.max(0, rawMorph));
+            const morphEase = easeInOutQuart(morphProgress);
+            const heartStageVis = Math.max(0, (morphProgress - 0.6) / 0.4);
+
+            time += CONFIG.beatSpeed * (0.4 + 0.6 * morphEase);
+            flapTime += CONFIG.wingFlapSpeed * (0.3 + 0.7 * morphEase);
+
+            const beatRaw = Math.pow(Math.sin(time), 4) * 0.72 + Math.pow(Math.sin(time * 2 + 0.55), 8) * 0.28;
+            const pulse = beatRaw * CONFIG.beatAmplitude * morphEase;
+            const flapAngle = Math.sin(flapTime) * CONFIG.wingFlapAmplitude * morphEase + pulse * 0.25;
+
+            const mouseYaw = pointer.active ? pointer.normX * 0.18 : 0;
+            const mousePitch = pointer.active ? -pointer.normY * 0.11 : 0;
+            const heartYaw = (Math.sin(time * 0.32) * 0.16 + mouseYaw) * morphEase;
+            const heartPitch = (Math.cos(time * 0.25) * 0.06 + mousePitch) * morphEase;
+
+            if (beatRaw > 0.88 && prevBeat < 0.72 && morphProgress > 0.88) {
+                pulseWaves.push(new HeartWave(heartScale * (1 + pulse)));
+            }
+            prevBeat = beatRaw;
+
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 0.24;
+            ctx.fillStyle = '#020005';
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.globalCompositeOperation = 'lighter';
+
+            for (let i = 0; i < deepStars.length; i++) {
+                deepStars[i].draw();
+            }
+            for (let i = 0; i < shootingStars.length; i++) {
+                shootingStars[i].updateAndDraw();
+            }
+
+            galaxySpin += dt * 0.22;
+            const nebulaVis = (1 - morphEase * 0.78) * (1 - quoteExpand * 0.45);
+            if (nebulaVis > 0.02) {
+                ctx.globalAlpha = nebulaVis;
+                for (let i = 0; i < nebulaBlobs.length; i++) {
+                    const nb = nebulaBlobs[i];
+                    const a = nb.baseAngle + galaxySpin;
+                    const nx = cx + Math.cos(a) * nb.dist;
+                    const ny = cy + Math.sin(a) * nb.dist * 0.52;
+                    const grad = ctx.createRadialGradient(nx, ny, 0, nx, ny, nb.radius);
+                    grad.addColorStop(0, nb.color);
+                    grad.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(nx, ny, nb.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            const coreR = Math.min(w, h) * (0.28 - morphEase * 0.08) * (1 + pulse * 0.6);
+            const coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
+            if (morphEase < 0.5) {
+                const coreAlphaBoost = 1 - quoteExpand * 0.55;
+                coreGrad.addColorStop(0, `rgba(255, 225, 240, ${0.34 * coreAlphaBoost})`);
+                coreGrad.addColorStop(0.28, `rgba(255, 80, 145, ${0.16 * coreAlphaBoost})`);
+                coreGrad.addColorStop(0.65, `rgba(150, 40, 140, ${0.05 * coreAlphaBoost})`);
+                coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            } else {
+                coreGrad.addColorStop(0, 'rgba(255, 25, 110, 0.18)');
+                coreGrad.addColorStop(0.5, 'rgba(255, 10, 84, 0.05)');
+                coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            }
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = coreGrad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+            ctx.fill();
+
+            for (let i = pulseWaves.length - 1; i >= 0; i--) {
+                if (!pulseWaves[i].updateAndDraw(heartPitch, heartYaw)) {
+                    pulseWaves.splice(i, 1);
+                }
+            }
+
+            const streakPower = morphProgress < 1 ? (0.35 + Math.sin(morphEase * Math.PI) * 0.65) : 0;
+            for (let i = 0; i < particles.length; i++) {
+                particles[i].update(dt, morphEase, quoteExpand, pulse, flapAngle, heartPitch, heartYaw);
+                particles[i].draw(streakPower);
+            }
+
+            renderInterludeQuote(quotePhaseProgress);
+            renderCenterName(pulse, heartStageVis, heartYaw);
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', resize);
+
+        document.fonts.ready.then(() => {
+            resize();
+            initScene();
+            requestAnimationFrame(animate);
+        });
+    </script>
+</body>
+</html>
